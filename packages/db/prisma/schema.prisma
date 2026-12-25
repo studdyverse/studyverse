@@ -1,0 +1,482 @@
+// Studyverse durable state. Live occupancy, socket presence, and the hot
+// timer countdown live in Redis. These rows are the restore copy and the ledger.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Email is stored lowercase. Session tokens are stored only as hashes.
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String    @unique @db.VarChar(254)
+  emailVerified DateTime?
+  displayName   String    @db.VarChar(40)
+  institution   String?   @db.VarChar(120)
+  focusTag      String?   @db.VarChar(40)
+  avatarUrl     String?
+  timezone      String    @default("Asia/Kolkata") @db.VarChar(64)
+  role          UserRole  @default(STUDENT)
+  bannedUntil   DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts          Account[]
+  sessions          Session[]
+  oneTimeTokens     OneTimeToken[]
+  stats             UserStats?
+  subscription      Subscription?
+  checkoutSessions  CheckoutSession[]
+  payments          Payment[]
+  hostedRooms       StudyRoom[]        @relation("RoomHost")
+  visits            RoomVisit[]
+  studySessions     StudySession[]
+  studyDays         StudyDay[]
+  goals             StudyGoal[]
+  hidesMade         UserHide[]         @relation("HideOwner")
+  hidesReceived     UserHide[]         @relation("HideTarget")
+  reportsMade       UserReport[]       @relation("ReportAuthor")
+  reportsReceived   UserReport[]       @relation("ReportTarget")
+  pushTokens        PushToken[]
+  materials         Material[]
+  moderationActions ModerationAction[] @relation("ModerationTarget")
+}
+
+enum AuthProvider {
+  CREDENTIALS
+  GOOGLE
+}
+
+model Account {
+  id                String       @id @default(uuid()) @db.Uuid
+  userId            String       @db.Uuid
+  provider          AuthProvider
+  providerAccountId String       @db.VarChar(255)
+  passwordHash      String?
+  accessToken       String?      @db.Text
+  refreshToken      String?      @db.Text
+  expiresAt         DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.VarChar(64)
+  expiresAt DateTime
+  userAgent String?  @db.VarChar(512)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+enum TokenPurpose {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+model OneTimeToken {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String       @db.Uuid
+  purpose   TokenPurpose
+  tokenHash String       @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime     @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+/// Profile totals and the streak badge. A day counts only after verifiedSeconds
+/// crosses the shared streak minimum.
+model UserStats {
+  userId               String    @id @db.Uuid
+  totalVerifiedSeconds Int       @default(0)
+  currentStreak        Int       @default(0)
+  longestStreak        Int       @default(0)
+  lastQualifiedDay     DateTime? @db.Date
+  updatedAt            DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum SubscriptionPlan {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  INCOMPLETE
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentProvider {
+  RAZORPAY
+  CASHFREE
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  userId                 String             @unique @db.Uuid
+  plan                   SubscriptionPlan
+  status                 SubscriptionStatus @default(INCOMPLETE)
+  provider               PaymentProvider?
+  providerCustomerId     String?            @db.VarChar(128)
+  providerSubscriptionId String?            @unique @db.VarChar(128)
+  amountPaise            Int
+  currency               String             @default("INR") @db.VarChar(3)
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments Payment[]
+
+  @@index([status, currentPeriodEnd])
+}
+
+enum CheckoutStatus {
+  CREATED
+  PAID
+  FAILED
+  EXPIRED
+}
+
+model CheckoutSession {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @db.Uuid
+  plan            SubscriptionPlan
+  provider        PaymentProvider
+  providerOrderId String?          @unique @db.VarChar(128)
+  amountPaise     Int
+  currency        String           @default("INR") @db.VarChar(3)
+  status          CheckoutStatus   @default(CREATED)
+  expiresAt       DateTime
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+model Payment {
+  id                String          @id @default(uuid()) @db.Uuid
+  userId            String          @db.Uuid
+  subscriptionId    String?         @db.Uuid
+  provider          PaymentProvider
+  providerPaymentId String          @unique @db.VarChar(128)
+  amountPaise       Int
+  currency          String          @default("INR") @db.VarChar(3)
+  status            PaymentStatus
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+}
+
+/// Provider eventId is the idempotency key. Retries cannot activate a subscription twice.
+model WebhookEvent {
+  id          String          @id @default(uuid()) @db.Uuid
+  provider    PaymentProvider
+  eventId     String          @db.VarChar(191)
+  eventType   String          @db.VarChar(128)
+  payload     Json
+  processedAt DateTime?
+  error       String?         @db.VarChar(500)
+  createdAt   DateTime        @default(now())
+
+  @@unique([provider, eventId])
+  @@index([processedAt])
+}
+
+enum RoomCategory {
+  QUIET_LIBRARY
+  NIGHT_OWLS
+  JEE_NEET
+  UPSC
+  CODING
+  UNIVERSITY_EXAMS
+}
+
+enum RoomRouting {
+  P2P
+  SFU
+}
+
+enum TimerPhase {
+  FOCUS
+  SHORT_BREAK
+  LONG_BREAK
+}
+
+model StudyRoom {
+  id                    String       @id @default(uuid()) @db.Uuid
+  slug                  String       @unique @db.VarChar(80)
+  name                  String       @db.VarChar(80)
+  category              RoomCategory
+  /// Assigned by the server. Rooms of 2–4 seats use P2P. Larger rooms use the SFU.
+  routingMode           RoomRouting
+  maxParticipants       Int
+  hostId                String       @db.Uuid
+  focusMinutes          Int          @default(50)
+  shortBreakMinutes     Int          @default(10)
+  longBreakMinutes      Int          @default(20)
+  cyclesBeforeLongBreak Int          @default(4)
+  cameraOptional        Boolean      @default(true)
+  isLive                Boolean      @default(false)
+  /// Lobby snapshot. Redis holds the live count; this column is refreshed slowly for first paint.
+  cachedParticipantCount Int         @default(0)
+  /// Restore copy of the shared room clock. Redis holds the hot countdown.
+  /// This row changes when a phase changes, not every second.
+  timerPhase            TimerPhase   @default(FOCUS)
+  timerEndsAt           DateTime?
+  timerRunning          Boolean      @default(false)
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  closedAt              DateTime?
+
+  host              User               @relation("RoomHost", fields: [hostId], references: [id], onDelete: Cascade)
+  visits            RoomVisit[]
+  studySessions     StudySession[]
+  reports           UserReport[]
+  moderationActions ModerationAction[]
+
+  @@index([category, isLive])
+  @@index([hostId])
+}
+
+model RoomVisit {
+  id       String    @id @default(uuid()) @db.Uuid
+  roomId   String    @db.Uuid
+  userId   String    @db.Uuid
+  joinedAt DateTime  @default(now())
+  leftAt   DateTime?
+
+  room StudyRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, leftAt])
+  @@index([userId, joinedAt])
+}
+
+enum PomodoroMode {
+  ROOM_SYNCED
+  PERSONAL
+}
+
+enum SessionEndReason {
+  USER_LEFT
+  TIMER_COMPLETE
+  DISCONNECT_TIMEOUT
+  KICKED
+}
+
+/// verifiedSeconds grows only from server-accepted heartbeats.
+model StudySession {
+  id              String            @id @default(uuid()) @db.Uuid
+  userId          String            @db.Uuid
+  roomId          String?           @db.Uuid
+  mode            PomodoroMode
+  startedAt       DateTime          @default(now())
+  endedAt         DateTime?
+  lastHeartbeatAt DateTime          @default(now())
+  verifiedSeconds Int               @default(0)
+  endReason       SessionEndReason?
+  /// Personal clocks only. Room clocks live on StudyRoom so the table shares one deadline.
+  timerPhase      TimerPhase?
+  timerEndsAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room StudyRoom? @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@index([userId, startedAt])
+  @@index([roomId])
+  @@index([endedAt, lastHeartbeatAt])
+}
+
+model StudyDay {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @db.Uuid
+  day             DateTime @db.Date
+  verifiedSeconds Int      @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, day])
+}
+
+model StudyGoal {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  title       String    @db.VarChar(140)
+  goalDate    DateTime  @db.Date
+  position    Int
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, goalDate])
+}
+
+model UserHide {
+  id           String   @id @default(uuid()) @db.Uuid
+  ownerId      String   @db.Uuid
+  hiddenUserId String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  owner      User @relation("HideOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  hiddenUser User @relation("HideTarget", fields: [hiddenUserId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, hiddenUserId])
+  @@index([hiddenUserId])
+}
+
+enum ReportReason {
+  INAPPROPRIATE_VIDEO
+  HARASSMENT
+  SPAM
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWED
+  ACTIONED
+  DISMISSED
+}
+
+model UserReport {
+  id         String       @id @default(uuid()) @db.Uuid
+  reporterId String       @db.Uuid
+  targetId   String       @db.Uuid
+  roomId     String       @db.Uuid
+  reason     ReportReason
+  details    String?      @db.VarChar(500)
+  status     ReportStatus @default(OPEN)
+  createdAt  DateTime     @default(now())
+
+  reporter User      @relation("ReportAuthor", fields: [reporterId], references: [id], onDelete: Cascade)
+  target   User      @relation("ReportTarget", fields: [targetId], references: [id], onDelete: Cascade)
+  room     StudyRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@unique([reporterId, targetId, roomId])
+  @@index([targetId, createdAt])
+  @@index([roomId, status])
+}
+
+enum ModerationKind {
+  WARN
+  KICK
+  TEMP_BAN
+}
+
+model ModerationAction {
+  id          String         @id @default(uuid()) @db.Uuid
+  targetId    String         @db.Uuid
+  roomId      String?        @db.Uuid
+  kind        ModerationKind
+  reason      String         @db.VarChar(200)
+  reportCount Int
+  expiresAt   DateTime?
+  createdAt   DateTime       @default(now())
+
+  target User       @relation("ModerationTarget", fields: [targetId], references: [id], onDelete: Cascade)
+  room   StudyRoom? @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@index([targetId, createdAt])
+}
+
+enum PushPlatform {
+  IOS
+  ANDROID
+  WEB
+}
+
+model PushToken {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @db.Uuid
+  platform   PushPlatform
+  token      String       @unique @db.VarChar(512)
+  createdAt  DateTime     @default(now())
+  lastSeenAt DateTime     @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+enum UserRole {
+  STUDENT
+  ADMIN
+}
+
+enum MaterialKind {
+  PDF
+  DOCUMENT
+  VIDEO
+  IMAGE
+}
+
+enum MaterialStatus {
+  UPLOADING
+  READY
+}
+
+/// A study file (notes, PDF, video lesson) uploaded by an admin and visible to subscribers.
+model Material {
+  id           String         @id @default(uuid()) @db.Uuid
+  title        String         @db.VarChar(120)
+  description  String?        @db.VarChar(1000)
+  subject      String         @db.VarChar(40)
+  kind         MaterialKind
+  status       MaterialStatus @default(UPLOADING)
+  published    Boolean        @default(false)
+  objectKey    String         @unique @db.VarChar(200)
+  fileName     String         @db.VarChar(200)
+  mimeType     String         @db.VarChar(100)
+  sizeBytes    Int
+  uploadedById String         @db.Uuid
+  uploadedBy   User           @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([published, status, subject])
+  @@index([createdAt])
+}

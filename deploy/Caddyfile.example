@@ -1,0 +1,15 @@
+# Replace studyverse.example with your real domain, save as /etc/caddy/Caddyfile.
+# Caddy gets and renews the HTTPS certificate by itself.
+studyverse.example {
+	encode zstd gzip
+
+	# The API (including payment webhooks, which need the untouched request body)
+	handle /api/* {
+		reverse_proxy localhost:4000
+	}
+
+	# Everything else is the website
+	handle {
+		reverse_proxy localhost:3000
+	}
+}

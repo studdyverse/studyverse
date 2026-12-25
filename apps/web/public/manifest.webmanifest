@@ -1,0 +1,9 @@
+{
+  "name": "Studyverse",
+  "short_name": "Studyverse",
+  "description": "Study Together. Grow Together.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#2C1E1A",
+  "theme_color": "#2C1E1A"
+}

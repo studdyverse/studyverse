@@ -1,0 +1,46 @@
+{
+  "name": "@studyverse/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "typecheck": "next typegen && tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "echo \"unit tests arrive with Phase 2\"",
+    "e2e": "playwright test",
+    "cap:sync": "cap sync",
+    "cap:add:ios": "cap add ios",
+    "cap:add:android": "cap add android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/app": "9.0.2",
+    "@capacitor/camera": "9.0.1",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/haptics": "9.0.0",
+    "@capacitor/ios": "9.2.0",
+    "@capacitor/local-notifications": "9.0.0",
+    "@capacitor/network": "9.0.2",
+    "@capacitor/push-notifications": "9.0.2",
+    "@fontsource-variable/playfair-display": "5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "5.3.1",
+    "@sentry/nextjs": "11.27.0",
+    "@studyverse/shared": "workspace:*",
+    "framer-motion": "15.0.2",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "^22.0.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "^5.7.0"
+  }
+}
